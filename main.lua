@@ -7,6 +7,7 @@ local InfoMessage = require("ui/widget/infomessage")
 local PathChooser = require("ui/widget/pathchooser")
 local PowerGuard = require("bigmereadstandby_power_guard")
 local Publisher = require("bigmereadstandby_publisher")
+local Refresh = require("bigmereadstandby_refresh")
 local UIManager = require("ui/uimanager")
 local WidgetContainer = require("ui/widget/container/widgetcontainer")
 local android = require("android")
@@ -18,6 +19,8 @@ local T = ffi_util.template
 local realpath = ffi_util.realpath
 
 local settings_prefix = "bigme_standby_"
+local supports_refresh = Device.firmware_rev == 27 and android.prop
+    and (android.prop.model or ""):lower() == "bigme read"
 local modes = {
     { key = "cover", text = _("Book cover") },
     { key = "stats", text = _("Book cover and reading stats") },
@@ -89,6 +92,7 @@ function Standby:init()
     self.pictures = realpath(self.pictures) or self.pictures
     self.output = self.pictures .. "/standy.png"
     PowerGuard.configure(self:setting("android_guard", false) and Guard.isInteractive or nil)
+    Refresh.configure(supports_refresh and self:setting("refresh_on_lock", false) or false)
     if self.ui.menu then self.ui.menu:registerToMainMenu(self) end
 end
 
@@ -191,7 +195,12 @@ end
 
 Standby.onPosUpdate = Standby.onPageUpdate
 
+function Standby:onSuspend()
+    Refresh.suspend()
+end
+
 function Standby:onResume()
+    Refresh.resume()
     if not self:setting("publish", false) then return end
     local mode = self:setting("mode", "stats")
     if mode == "image" or mode == "generated" then self:scheduleUpdate(true) end
@@ -203,6 +212,12 @@ end
 
 function Standby:onCloseWidget()
     self:cancelUpdate()
+end
+
+function Standby:stopPlugin()
+    self:cancelUpdate()
+    Refresh.configure(false)
+    PowerGuard.configure(nil)
 end
 
 function Standby:publishNow(keep_random)
@@ -328,6 +343,24 @@ function Standby:addToMainMenu(items)
                 enabled_func = enabled,
                 callback = function()
                     if self:publishNow() then showMessage(_("Published Pictures/standy.png"), 2) end
+                end,
+            },
+            {
+                text = _("Full screen refresh on lock"),
+                help_text = _("Request one full E Ink refresh after the standby image appears. Checks Android power state every two seconds while KOReader is active."),
+                enabled_func = function() return supports_refresh end,
+                checked_func = function() return self:setting("refresh_on_lock", false) end,
+                callback = function()
+                    local active = not self:setting("refresh_on_lock", false)
+                    if active then
+                        local ok, interactive = pcall(Guard.isInteractive)
+                        if not supports_refresh or not ok or interactive ~= true then
+                            showMessage(_("Could not verify the Bigme Read power state. Full refresh on lock stays off."))
+                            return
+                        end
+                    end
+                    self:save("refresh_on_lock", active)
+                    Refresh.configure(active)
                 end,
             },
             {

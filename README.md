@@ -2,9 +2,19 @@
 
 This bundle targets the original Allwinner Bigme Read with Android 8.1 (API 27) and stock `com.xrz.standby` 1.3.7. The KOReader plugin publishes a PNG to the shared file that Bigme opens on standby. Bigme handles sleep, wake and frontlight restoration.
 
-## Upgrade to v0.1.9
+## Upgrade to v0.1.10
 
 Close KOReader, replace the entire `bigmereadstandby.koplugin` folder and reopen a book. Your saved power-state guard and image settings carry over.
+
+## Full screen refresh on lock
+
+Enable **Bigme Read standby → Full screen refresh on lock** to request one GC16 refresh of the visible standby overlay. The setting defaults to off. It works independently of **Publish standby image** and **Guard using Android power state**. You can keep Bigme Read Refresh installed for reading gestures, but this feature works on its own.
+
+While KOReader is active, the option checks Android's interactive state every two seconds. Once the device becomes non-interactive, it waits one second for Bigme to draw the image, checks again, then calls `getWindow().forceGlobalRefresh(true)` directly. This avoids redrawing the book beneath the overlay. The delay is based on the supplied standby trace, where the first image commit took about 0.4 seconds and screen-off arrived after about nine seconds. The firmware provides no image-ready callback here.
+
+Expect a flash roughly one to three seconds after lock if KOReader is running in the foreground. An ordinary app switch while Android is interactive should produce no flash. Resuming or disabling the option cancels a pending refresh. The checks use KOReader's scheduler and stop on pause after any pending lock check. They use no wake lock or helper app. Battery impact and panel timing still need testing on the reader.
+
+To compare, lock the device on the same book page with this option off and then on. Check for less ghosting over the cover. With ADB connected, run `adb logcat -s 'KOReader:*' 'sunxihwc_eink:*'` and look for `Bigme Read standby: requested GC16 on lock`. This confirms that the Java call returned successfully. Verify the panel flash visually.
 
 ## Image rendering
 
@@ -47,7 +57,7 @@ luajit tests/guard_bridge_test.lua
 luajit tests/power_guard_test.lua
 ```
 
-These tests cover publication, the plugin menu and lifecycle, JNI exception cleanup and gesture filtering.
+These tests cover publication, the plugin menu and lifecycle, lock and wake timing, JNI exception cleanup and gesture filtering.
 
 ## Device validation
 
@@ -64,7 +74,7 @@ Run the first two checks before enabling the guard. Use distinct test images mar
 
 ## Rollback
 
-1. Turn off **Guard using Android power state** and **Publish standby image** and exit KOReader. Remove the plugin directory if desired. Disable any other exporter writing the same file.
+1. Turn off **Full screen refresh on lock**, **Guard using Android power state** and **Publish standby image** and exit KOReader. Remove the plugin directory if desired. Disable any other exporter writing the same file.
 2. If a prior image existed, copy the saved original back to `Pictures/standy.png`. Otherwise remove the bundle's `Pictures/standy.png` to restore the stock style. If you changed the stock style before installation, reselect the original style. Check the next hardware standby cycle.
 
 ## References and attribution
