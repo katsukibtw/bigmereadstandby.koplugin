@@ -155,7 +155,57 @@ function Publisher.randomImage(folder, previous, output)
     if image then return image, previous end
 end
 
-local function paintImage(canvas, source, height, fill)
+-- Sixteen evenly spaced E-Ink levels per channel. Blend the result with
+-- the original sample so reduced strength also softens the dot pattern.
+local bayer = {
+     0,  8,  2, 10,
+    12,  4, 14,  6,
+     3, 11,  1,  9,
+    15,  7, 13,  5,
+}
+
+local function dither(canvas, left, top, width, height, options)
+    local channels = options.grayscale == false and 4 or 1
+    local pixels = ffi.cast("uint8_t *", canvas.data)
+    local stride = tonumber(canvas.stride)
+    local strength = math.max(0, math.min(100, tonumber(options.strength) or 100)) / 100
+    local ordered = options.algorithm == "bayer"
+    local current, following
+    if not ordered then
+        -- One extra sample at each edge absorbs error outside the image.
+        current = ffi.new("float[?]", width + 2)
+        following = ffi.new("float[?]", width + 2)
+    end
+    -- RGB32 stores alpha last. Only process the three color channels.
+    for channel = 0, math.min(channels, 3) - 1 do
+        if current then ffi.fill(current, ffi.sizeof(current)) end
+        for y = 0, height - 1 do
+            local row = pixels + (top + y) * stride + left * channels + channel
+            if following then ffi.fill(following, ffi.sizeof(following)) end
+            for x = 0, width - 1 do
+                local index = x * channels
+                local original = row[index]
+                local level
+                if ordered then
+                    local threshold = (bayer[(y % 4) * 4 + x % 4 + 1] + 0.5) / 16
+                    level = math.floor(original / 17 + threshold) * 17
+                else
+                    local value = original + current[x + 1]
+                    level = math.max(0, math.min(255, math.floor(value / 17 + 0.5) * 17))
+                    local error_unit = (value - level) / 16
+                    current[x + 2] = current[x + 2] + error_unit * 7
+                    following[x] = following[x] + error_unit * 3
+                    following[x + 1] = following[x + 1] + error_unit * 5
+                    following[x + 2] = following[x + 2] + error_unit
+                end
+                row[index] = math.floor(original + (level - original) * strength + 0.5)
+            end
+            current, following = following, current
+        end
+    end
+end
+
+local function paintImage(canvas, source, height, fill, options)
     local w, h = source:getWidth(), source:getHeight()
     if w < 1 or h < 1 or w * h > MAX_PIXELS then
         return nil, _("The image is too large to prepare on this reader.")
@@ -175,9 +225,18 @@ local function paintImage(canvas, source, height, fill)
     end
     local scaled = RenderImage:scaleBlitBuffer(area, width, target_height, false)
     if not scaled then return nil, _("KOReader could not scale the image.") end
-    canvas:alphablitFrom(scaled, math.floor((WIDTH - scaled:getWidth()) / 2),
-        math.floor((height - scaled:getHeight()) / 2))
+    local image_width, image_height = scaled:getWidth(), scaled:getHeight()
+    if image_width > WIDTH or image_height > height then
+        if scaled ~= area then scaled:free() end
+        return nil, _("The scaled image exceeds the standby area.")
+    end
+    local left = math.floor((WIDTH - image_width) / 2)
+    local top = math.floor((height - image_height) / 2)
+    canvas:alphablitFrom(scaled, left, top)
     if scaled ~= area then scaled:free() end
+    if options.dithering then
+        dither(canvas, left, top, image_width, image_height, options)
+    end
     return true
 end
 
@@ -194,17 +253,19 @@ local function paintText(canvas, text, y, size, color, bold)
     widget:free()
 end
 
-function Publisher.compose(source, title, progress, duration, dark, fill)
+function Publisher.compose(source, title, progress, duration, dark, fill, options)
+    options = options or {}
     local white, black = Blitbuffer.COLOR_WHITE, Blitbuffer.COLOR_BLACK
     local background = dark and black or white
     local foreground = dark and white or black
-    local bitmap = Blitbuffer.new(WIDTH, HEIGHT, Blitbuffer.TYPE_BB8)
+    local format = options.grayscale == false and Blitbuffer.TYPE_BBRGB32 or Blitbuffer.TYPE_BB8
+    local bitmap = Blitbuffer.new(WIDTH, HEIGHT, format)
     local stats_overlay = progress and source and fill
     local image_height = progress and not stats_overlay and HEIGHT - STATS_HEIGHT or HEIGHT
     local ok, ready, err = pcall(function()
         bitmap:fill(background)
         if source then
-            local painted, paint_err = paintImage(bitmap, source, image_height, fill)
+            local painted, paint_err = paintImage(bitmap, source, image_height, fill, options)
             if not painted then return nil, paint_err end
         elseif not progress then
             paintText(bitmap, title, math.floor(image_height / 2) - 25, 36, foreground, true)

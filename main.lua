@@ -99,7 +99,7 @@ function Standby:sourcePath(mode)
     return self:setting(mode .. "_path")
 end
 
-function Standby:renderAndPublish(mode)
+function Standby:renderAndPublish(mode, keep_random)
     local dark = self:setting("dark", false)
     local fill = self:setting("crop", false)
     local image, title, progress, duration, path
@@ -112,13 +112,25 @@ function Standby:renderAndPublish(mode)
     else
         path = self:sourcePath(mode)
         if mode == "random" then
-            image, path = Publisher.randomImage(path, self.random_path, self.output)
+            if keep_random and self.random_path then
+                image = Publisher.readImage(self.random_path)
+            end
+            if image then
+                path = self.random_path
+            else
+                image, path = Publisher.randomImage(path, self.random_path, self.output)
+            end
         elseif path and realpath(path) ~= (realpath(self.output) or self.output) then
             image = Publisher.readImage(path)
         end
         if not image then return nil, _("Choose a readable PNG, JPEG or WebP source in the standby menu.") end
     end
-    local bitmap, err = Publisher.compose(image, title, progress, duration, dark, fill)
+    local bitmap, err = Publisher.compose(image, title, progress, duration, dark, fill, {
+        grayscale = self:setting("grayscale", true),
+        dithering = self:setting("dithering", false),
+        algorithm = self:setting("dither_algorithm", "floyd"),
+        strength = self:setting("dither_strength", 100),
+    })
     if not bitmap then return nil, err end
     local ok, published
     ok, published, err = pcall(Publisher.write, self.pictures, bitmap)
@@ -129,7 +141,7 @@ function Standby:renderAndPublish(mode)
     return true
 end
 
-function Standby:publish(force)
+function Standby:publish(force, keep_random)
     if not self:setting("publish", false) then return true end
     local mode = self:setting("mode", "stats")
     local progress
@@ -138,7 +150,7 @@ function Standby:publish(force)
             progress = progressPercent(self.ui)
             if not force and progress == self.published_percent then return true end
         end
-        return self:renderAndPublish(mode)
+        return self:renderAndPublish(mode, keep_random)
     end)
     if ok and result then
         self.published_percent = progress
@@ -193,9 +205,9 @@ function Standby:onCloseWidget()
     self:cancelUpdate()
 end
 
-function Standby:publishNow()
+function Standby:publishNow(keep_random)
     self:cancelUpdate()
-    local ok, err = self:publish(true)
+    local ok, err = self:publish(true, keep_random)
     if not ok then
         showMessage(T(_("Standby image was not updated. %1"), err))
     end
@@ -240,6 +252,23 @@ function Standby:addToMainMenu(items)
         }
     end
     local enabled = function() return self:setting("publish", false) end
+    local function updateRendering(key, value)
+        self:save(key, value)
+        if enabled() then self:publishNow(true) end
+    end
+    local function choice(text, key, value, default)
+        return {
+            text = text,
+            radio = true,
+            checked_func = function() return self:setting(key, default) == value end,
+            callback = function() updateRendering(key, value) end,
+        }
+    end
+    local strengths = {}
+    for percent = 25, 100, 25 do
+        strengths[#strengths + 1] = choice(percent .. "%", "dither_strength", percent, 100)
+    end
+    local dithering = function() return self:setting("dithering", false) end
     items.bigme_read_standby = {
         text = _("Bigme Read standby"),
         sub_item_table = {
@@ -268,6 +297,31 @@ function Standby:addToMainMenu(items)
                     self:save("crop", not self:setting("crop", false))
                     if enabled() then self:publishNow() end
                 end,
+            },
+            {
+                text = _("Render cover in grayscale"),
+                help_text = _("Convert the published cover or custom image to shades of gray."),
+                checked_func = function() return self:setting("grayscale", true) end,
+                callback = function() updateRendering("grayscale", not self:setting("grayscale", true)) end,
+            },
+            {
+                text = _("Dithering"),
+                checked_func = dithering,
+                callback = function() updateRendering("dithering", not dithering()) end,
+            },
+            {
+                text = _("Dithering settings"),
+                enabled_func = dithering,
+                sub_item_table = {
+                    choice(_("Floyd–Steinberg"), "dither_algorithm", "floyd", "floyd"),
+                    choice(_("Bayer (4×4)"), "dither_algorithm", "bayer", "floyd"),
+                    {
+                        text_func = function()
+                            return T(_("Strength: %1%"), self:setting("dither_strength", 100))
+                        end,
+                        sub_item_table = strengths,
+                    },
+                },
             },
             {
                 text = _("Publish now"),

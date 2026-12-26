@@ -1,10 +1,19 @@
 # Bigme Read standby
 
-This bundle targets the original Allwinner Bigme Read with Android 8.1 (API 27) and stock `com.xrz.standby` 1.3.7. The KOReader plugin publishes a grayscale PNG to the shared file that Bigme opens on standby. Bigme handles sleep, wake and frontlight restoration.
+This bundle targets the original Allwinner Bigme Read with Android 8.1 (API 27) and stock `com.xrz.standby` 1.3.7. The KOReader plugin publishes a PNG to the shared file that Bigme opens on standby. Bigme handles sleep, wake and frontlight restoration.
 
-## Upgrade to v0.1.8
+## Upgrade to v0.1.9
 
-Close KOReader, replace the entire `bigmereadstandby.koplugin` folder and reopen a book. Your saved power-state guard and image settings carry over. If you assigned the old standby action to a gesture or QuickMenu slot, clear or reassign that shortcut. Use the physical Power button to sleep.
+Close KOReader, replace the entire `bigmereadstandby.koplugin` folder and reopen a book. Your saved power-state guard and image settings carry over.
+
+## Image rendering
+
+Open **Bigme Read standby** to adjust the published image. Changes take effect immediately when publishing is enabled. The plugin keeps the current random image when possible so you can compare settings. The source file stays intact.
+
+- **Render cover in grayscale** defaults to on, preserving the previous rendering. Turn it off to retain colors supplied by KOReader. The original Bigme Read panel displays shades of gray even when the PNG contains color.
+- **Dithering** defaults to off. Enable it to open **Dithering settings**. The plugin processes the scaled cover or custom image before drawing statistics and text.
+- **Floyd–Steinberg** spreads rounding error into nearby pixels. **Bayer (4×4)** uses a repeating grid. Both target 16 levels per channel.
+- **Strength** blends the dithered image with the original at 25%, 50%, 75% or 100%. The default is 100%. Disable dithering for the original tones.
 
 ## Implementation plan
 
